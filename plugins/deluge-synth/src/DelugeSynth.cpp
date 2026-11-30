@@ -1505,6 +1505,30 @@ public:
         if (numFrames > statMaxBlock_.load(std::memory_order_relaxed)) statMaxBlock_.store(numFrames, std::memory_order_relaxed);
         const uint32_t permille = numFrames > 0 ? (uint32_t)(ns * 441ull / (10000ull * (uint64_t)numFrames)) : 0u;
         if (permille > statWorstPermille_.load(std::memory_order_relaxed)) statWorstPermille_.store(permille, std::memory_order_relaxed);
+        // The load, window by window (kLoadWindowFrames of audio each), for diagnostics.txt: what a
+        // test that plays more and more notes costs at each step, read in one go afterwards.
+        if (permille >= 1000) statOverBlocks_.fetch_add(1, std::memory_order_relaxed);
+        windowNs_ += ns;
+        windowFrames_ += (uint32_t)numFrames;
+        windowWorst_ = std::max(windowWorst_, permille);
+        if (permille >= 1000) ++windowOver_;
+        if (windowFrames_ >= kLoadWindowFrames)
+        {
+            const uint32_t count = loadCount_.load(std::memory_order_relaxed);
+            const uint32_t noteOns = statNoteOns_.load(std::memory_order_relaxed);
+            LoadWindow& w = loadHistory_[count % kLoadWindows];
+            w.endSeconds = (uint32_t)(statFrames_.load(std::memory_order_relaxed) / 44100ull);
+            w.averagePermille = (uint32_t)(windowNs_ * 441ull / (10000ull * (uint64_t)windowFrames_));
+            w.worstPermille = windowWorst_;
+            w.noteOns = noteOns - windowNoteOnsAt_;
+            w.overBlocks = windowOver_;
+            loadCount_.store(count + 1, std::memory_order_release);
+            windowNs_ = 0;
+            windowFrames_ = 0;
+            windowWorst_ = 0;
+            windowOver_ = 0;
+            windowNoteOnsAt_ = noteOns;
+        }
     }
 
 private:
@@ -2445,6 +2469,18 @@ private:
             for (int k = 0; k < deluge_hosted::kNumKnobs; ++k)
                 std::fprintf(f, "%s %d=[%s] %d", k % 4 == 0 ? "\n " : ",", k + 1, knobNames_[k], getInt(kGold + k));
             std::fputs("\n", f);
+            // The audio thread may be writing the newest entry as this reads it: diagnostics only.
+            const uint32_t count = loadCount_.load(std::memory_order_acquire);
+            std::fprintf(f, "load: blocks that took longer than their own length (a dropout if nothing else has time to spare): %u\n"
+                            "load by %d s window, oldest first (audio s at its end: average %% of one core, worst block %%, note-ons, blocks over):",
+                         statOverBlocks_.load(), (int)(kLoadWindowFrames / 44100u));
+            for (uint32_t i = count > kLoadWindows ? count - kLoadWindows : 0; i < count; ++i)
+            {
+                const LoadWindow w = loadHistory_[i % kLoadWindows];
+                if (w.noteOns == 0 && w.worstPermille < 20) continue;   // idle
+                std::fprintf(f, "\n  %u: %.1f %.1f %u %u", w.endSeconds, w.averagePermille * 0.1, w.worstPermille * 0.1, w.noteOns, w.overBlocks);
+            }
+            std::fputs("\n", f);
             std::fclose(f);
         }
     }
@@ -2570,6 +2606,14 @@ private:
     float   smoothedGain_ = 1.0f;
 
     std::atomic<uint32_t> statCalls_{0}, statSilentCalls_{0}, statNoteOns_{0}, statWorstPermille_{0};
+    // Load history: written by the audio thread, read by whoever writes diagnostics.txt.
+    struct LoadWindow { uint32_t endSeconds, averagePermille, worstPermille, noteOns, overBlocks; };
+    static constexpr uint32_t kLoadWindows = 200;               // ten minutes
+    static constexpr uint32_t kLoadWindowFrames = 3 * 44100;
+    LoadWindow            loadHistory_[kLoadWindows] = {};
+    std::atomic<uint32_t> loadCount_{0}, statOverBlocks_{0};
+    uint64_t              windowNs_ = 0;                        // audio thread only, these five
+    uint32_t              windowFrames_ = 0, windowWorst_ = 0, windowOver_ = 0, windowNoteOnsAt_ = 0;
     std::atomic<float> statTempoGiven_{0.0f}, statTempo_{0.0f}, statPpq_{-1.0f};
     std::atomic<uint32_t> statScHits_{0};
     std::atomic<int> statPresetScanMs_{0}, statSampleScanMs_{0}, statEngineStartMs_{0}, statFirstLoadMs_{0}, statLastLoadMs_{0}, statSlowestLoadMs_{0};
