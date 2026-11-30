@@ -1315,6 +1315,23 @@ used to get the four column bars, which meant nothing there). GRID and ABOUT had
 Nothing else in the skin changes, and no parameter or Q-Link assignment. The local SDK clone is
 still 1.0 (fetched, not merged); the 1.1 validator, run from a copy, passes with 0 warnings.
 
+### Load on the Force at 32 frames: STRESS1 (2026-11-30)
+
+`diagnostics.txt` now ends with a load history (per 3 s of audio: average and worst block as a
+share of one core, note-ons, blocks longer than their own length). `STRESS1`
+(deluge-force-converter `tools/make_synthtest.py STRESS1 --stress`): a plain saw, `86-Dark FM`
+and `103 - Boards of Deluge 3` (the costliest attribute-form presets of 747 timed on the Mac),
+chords of 1 to 16 notes every quarter note, then all three with 8 notes. Jamie's Force, two
+runs alike, host blocks of 128: an idle instance 1.2 to 1.8 %; the saw 2.9 % (1 note) to 3.8 %
+(16); Dark FM 14.0 % from the first note on, flat (so something caps it: not looked into);
+Boards of Deluge 3 12 to 14 %; worst block of an instance alone under 25 %. All three at once:
+9.7 + 23.5 + 19.9 = 53 % average, worst blocks 44 to 47 %, no block over its length, no firmware
+error stops. An idle instance's worst block rises to about 20 % while another plays (the
+instances share one engine lock, so waiting is in the figure). The Mac figure for the FM presets
+was 3.7 %: the Force is about 4 times the Mac here, not the SDK's 15 to 25. Not tried: the
+older-form presets that cost up to 1.5 times Dark FM on the Mac (SYNT304, 281, 254, 271), more
+than three instances, and what Jamie heard (two captures were made).
+
 ### Making the plain pages look better (ideas, 2026-11-25; nothing built)
 
 Jamie: MAIN and GRID "look OK, but the rest looks plain" (every other page is the SDK
