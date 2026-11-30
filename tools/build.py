@@ -846,6 +846,95 @@ def apply_panels(project, out_dir, params_json):
     sdk_build.log("  tabs.json: panels on %d pages, %d controls in their panel's colour" % (len(panels), changed))
 
 
+def apply_qlinks(project, out_dir, params_json):
+    """The Q-Link focus rectangles ("qlinkBoundsData"), fitted to the page as it ends up after the
+    passes above. The MPC highlights the rectangle of the bank of four knobs in use; banks here are
+    columns of the 4 x 4 block (Q-Links 13, 9, 5, 1, then 14, 10, 6, 2 ...), so rectangle n encloses
+    the controls whose parameters are on column n's knobs, with QLINK_PAD round them, as SDK 1.1's
+    generator does it for its own grid (and its validator checks). A page whose banks are not tidy
+    blocks (a rectangle would cut through another control: MAIN, SAMPLE, SC STEPS) draws none, and a
+    page that had none keeps none. Skin only."""
+    skins = os.path.join(out_dir, "Plugin Skins")
+    tui_path, q_path = os.path.join(skins, "TUI.json"), os.path.join(skins, "Q-Links.json")
+    if not (os.path.isfile(tui_path) and os.path.isfile(q_path)):
+        return
+    QLINK_PAD, WIDTH, HEIGHT = 10, 1280, 628
+    tui = open(tui_path, encoding="utf-8").read()
+    maps = {(m["Tab"] - 1, m["SubTab"] - 1): m["Q-Links"]
+            for m in json.load(open(q_path, encoding="utf-8"))["Screen Mode Q-Links"]["map"]}
+
+    def tabs_of(value):
+        if isinstance(value, dict):
+            if "qlinkBoundsData" in value:
+                yield value
+            for v in value.values():
+                yield from tabs_of(v)
+        elif isinstance(value, list):
+            for v in value:
+                yield from tabs_of(v)
+
+    def box(text):
+        x, y, w, h = [float(v) for v in text.split()]
+        return (x, y, x + w, y + h)
+
+    fitted, plain = [], 0
+    for tab in tabs_of(json.loads(tui)):
+        knobs = maps.get((tab["fnKeyIndex"], tab["fnKeySubIndex"]))
+        component = tab.get("componentDefinition")
+        if not tab["qlinkBoundsData"] or knobs is None or not isinstance(component, dict):
+            fitted.append(None)
+            continue
+        controls = []  # (box, the parameters it shows)
+        for child in component.get("componentsData", []):
+            try:
+                b = box(child["bounds"]["bounds"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if (b[2] - b[0]) * (b[3] - b[1]) >= 0.5 * WIDTH * HEIGHT:
+                continue  # the page's picture
+            shown = set()
+            for entry in (child.get("handle remapping") or {}).get("map", []):
+                m = re.match(r"Parameter (\d+)$", str(entry.get("value", "")))
+                if m:
+                    shown.add(int(m.group(1)))
+            controls.append((b, shown))
+        rects = []
+        for column in range(4):
+            wanted = {knobs.get("Q-Link %d" % k, -1) for k in (13 + column, 9 + column, 5 + column, 1 + column)} - {-1}
+            mine = [b for b, shown in controls if shown & wanted]
+            if not mine:
+                rects.append(None)
+                continue
+            r = (max(min(b[0] for b in mine) - QLINK_PAD, 2), max(min(b[1] for b in mine) - QLINK_PAD, 2),
+                 min(max(b[2] for b in mine) + QLINK_PAD, WIDTH - 2), min(max(b[3] for b in mine) + QLINK_PAD, HEIGHT - 2))
+            rects.append(r)
+        while rects and rects[-1] is None:
+            rects.pop()
+
+        def cut(r, b):
+            overlaps = min(r[2], b[2]) > max(r[0], b[0]) and min(r[3], b[3]) > max(r[1], b[1])
+            return overlaps and not (b[0] >= r[0] and b[1] >= r[1] and b[2] <= r[2] and b[3] <= r[3])
+
+        if None in rects or any(cut(r, b) for r in rects for b, _shown in controls):
+            fitted.append([])
+            plain += 1
+        else:
+            fitted.append(["%d %d %d %d" % (r[0], r[1], r[2] - r[0], r[3] - r[1]) for r in rects])
+
+    at = iter(fitted)
+
+    def put(m):
+        rects = next(at)
+        return m.group(0) if rects is None else m.group(1) + json.dumps(rects)
+
+    tui, n = re.subn(r'("qlinkBoundsData"\s*:\s*)\[[^\]]*\]', put, tui)
+    if n != len(fitted):
+        raise sdk_build.BuildError("TUI.json: %d qlinkBoundsData entries, %d tabs" % (n, len(fitted)))
+    open(tui_path, "w", encoding="utf-8").write(tui)
+    sdk_build.log("  Q-Link rectangles: fitted on %d pages, none on %d whose banks are not blocks"
+                  % (sum(1 for f in fitted if f), plain))
+
+
 _make_skins = sdk_build.make_skins
 
 
@@ -857,6 +946,7 @@ def make_skins(project, out_dir, params_json, no_ui):
         apply_grid(project, out_dir, params_json)
         apply_about(project, out_dir, params_json)
         apply_panels(project, out_dir, params_json)
+        apply_qlinks(project, out_dir, params_json)
     return made
 
 

@@ -1299,6 +1299,22 @@ converting is done. **Not released: the published version is still 0.1.1.**
   is set at once. `tools/corpus.sh` was not run again (nothing it runs calls the new
   functions).
 
+### Q-Link focus rectangles fitted to the pages (2026-11-30; not yet seen on a device)
+
+inMusic's SDK 1.1 (27 November; MPC Sample Knob FX, a background picture per page, fitted Q-Link
+rectangles, new validator checks; nothing changed under `framework/`, and it does not mention MPC
+3.11) has a validator that warns when a focus rectangle cuts through a control. Our skin had the
+generator's old fixed ones (`38 0 248 624` per column), narrower than a slot: 387 warnings.
+`apply_qlinks` in `tools/build.py`, the last skin pass, now writes each page's
+`qlinkBoundsData` from the page as it ends up: rectangle n encloses the controls whose
+parameters are on column n's knobs (13, 9, 5, 1, then 14 ...; every page's Bank Direction is
+Column), 10 px round them, which on the grid pages is the SDK's `13 35 298 579` and sits just
+inside a panel under its heading; a short column gets a short rectangle. MAIN, SAMPLE 1 and 2 and
+SC STEPS draw none (`[]`): their banks are scattered over the page, so no rectangle fits (they
+used to get the four column bars, which meant nothing there). GRID and ABOUT had none already.
+Nothing else in the skin changes, and no parameter or Q-Link assignment. The local SDK clone is
+still 1.0 (fetched, not merged); the 1.1 validator, run from a copy, passes with 0 warnings.
+
 ### Making the plain pages look better (ideas, 2026-11-25; nothing built)
 
 Jamie: MAIN and GRID "look OK, but the rest looks plain" (every other page is the SDK
